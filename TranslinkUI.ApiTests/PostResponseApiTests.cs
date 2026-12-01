@@ -267,6 +267,103 @@ public class PostResponseApiTests : PageTest
     }
 
 
+    [Test, Order(4)]
+    public void Test4__WebAppShouldGetPositionInRange()
+    {
+        // reuse the same proxyLogs from Test1_WebAppShouldGetResponse200() to avoid multiple HTTP calls to the real GTFS-RT API
+        var firstCall = proxyLogs.First();
+
+        Assert.That(firstCall.ResponseMessage.BodyData?.BodyAsBytes, Is.Not.Null.And.Not.Empty);
+
+        byte[] bodyBytes = firstCall.ResponseMessage.BodyData?.BodyAsBytes;
+        var memoryStream = new MemoryStream(bodyBytes);
+        FeedMessage feed = Serializer.Deserialize<FeedMessage>(memoryStream);
+
+        var headerGtfsRealtimeVersion = feed.Header.GtfsRealtimeVersion;
+        var headerTimestamp = feed.Header.Timestamp;
+        var entityCount = feed.Entities.Count;
+
+        // Test4.check lat and long are in the range for the requested route
+        // Loop through vehicleId and check for lat and long
+        foreach (var entity in feed.Entities)
+        {
+            if (entity.Vehicle != null)
+            {
+                if (entity.Vehicle.Trip != null)
+                {
+                    if (entity.Vehicle.Trip.RouteId == _internalRouteId)
+                    {
+                        if (entity.Vehicle.Vehicle.Id != null)
+                        {
+                            var lat = entity.Vehicle.Position?.Latitude;//5 digits after dot, not convert to String
+                            var lon = entity.Vehicle.Position?.Longitude;
+
+                            Assert.That(lat, Is.InRange(-90.0f, 90.0f),
+                                "Latitude is out of bounds");
+                            Assert.That(lon, Is.InRange(-180.0f, 180.0f),
+                                "Longitude is out of bounds");
+                            Console.WriteLine($"===>Vehicle ID: {entity.Vehicle.Vehicle.Id}, " +
+                                $"Latitude: {lat}, Longitude: {lon}");
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+
+    [Test, Order(5)]
+    public void Test5__WebAppShouldGetTimeStampInRange()
+    {
+        // reuse the same proxyLogs from Test1_WebAppShouldGetResponse200() to avoid multiple HTTP calls to the real GTFS-RT API
+        var firstCall = proxyLogs.First();
+
+        Assert.That(firstCall.ResponseMessage.BodyData?.BodyAsBytes, Is.Not.Null.And.Not.Empty);
+
+        byte[] bodyBytes = firstCall.ResponseMessage.BodyData?.BodyAsBytes;
+        var memoryStream = new MemoryStream(bodyBytes);
+        FeedMessage feed = Serializer.Deserialize<FeedMessage>(memoryStream);
+
+        var headerGtfsRealtimeVersion = feed.Header.GtfsRealtimeVersion;
+        var headerTimestamp = feed.Header.Timestamp;
+        var entityCount = feed.Entities.Count;
+
+        // Test5.check timestamp is in the range for the requested route
+        // Loop through vehicleId and check timestamp
+        foreach (var entity in feed.Entities)
+        {
+            if (entity.Vehicle != null)
+            {
+                if (entity.Vehicle.Trip != null)
+                {
+                    if (entity.Vehicle.Trip.RouteId == _internalRouteId)
+                    {
+                        if (entity.Vehicle.Vehicle.Id != null)
+                        {
+                            long timestampVehicle = (long)entity.Vehicle.Timestamp;
+                            Assert.That(timestampVehicle, Is.GreaterThan(0), "Error: Timestamp is not greater than 0");
+                            string timestampVehicleString = timestampVehicle.ToString();
+                            Assert.That(timestampVehicleString.Length, Is.EqualTo(10), "Error: Timestamp is not 10 digits long");
+                            Assert.That(timestampVehicleString, Does.Match(@"^\d{1,10}$"), "Error: Timestamp is not a valid 10-digit number");
+
+                            // .NET can parse it without throwing ArgumentOutOfRangeException
+                            Assert.DoesNotThrow(() => DateTimeOffset.FromUnixTimeSeconds((long)entity.Vehicle.Timestamp));
+
+                            // within an acceptable window 1200 seconds - or interval of timetabel update
+                            long nowSystemTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                            Assert.That(timestampVehicle, Is.InRange(nowSystemTime - 1200, nowSystemTime + 1200));
+
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+
+
     // Paire with [OneTimeSetup], run once after all tests
     [OneTimeTearDown]
     public async Task TearDownWireMockApiTesting()

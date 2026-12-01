@@ -1,4 +1,5 @@
-﻿using Microsoft.Extensions.Configuration;
+﻿using Humanizer;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Playwright;
 using Microsoft.Playwright.NUnit;
 using NUnit.Framework;
@@ -79,7 +80,6 @@ public class GtfsApiTests : PlaywrightTest
     }
 
 
-
     [Test]
     public async Task ShouldGetNoDuplicatedBuses()
     {
@@ -119,6 +119,93 @@ public class GtfsApiTests : PlaywrightTest
  
         Assert.That(duplicateVehicleCount, Is.EqualTo(0), "Error: Duplicated Vehicle IDs found");
     }
+
+
+    [Test]
+    public async Task ShouldGetPositionInRange()
+    {
+        Assert.That(_response.Ok, Is.True);
+
+        // Playwright reads raw binary responses via BodyAsync()
+        // BodyAsync() returns the buffer with response body.
+        byte[] bodyBytes = await _response.BodyAsync();
+        var memoryStream = new MemoryStream(bodyBytes);
+        FeedMessage feed = Serializer.Deserialize<FeedMessage>(memoryStream);
+
+        // Loop through vehicleId and check for lat and long
+        foreach (var entity in feed.Entities)
+        {
+            if (entity.Vehicle != null)
+            {
+                if (entity.Vehicle.Trip != null)
+                {
+                    if (entity.Vehicle.Trip.RouteId == _internalRouteId)
+                    {
+                        if (entity.Vehicle.Vehicle.Id != null)
+                        {
+                            var lat = entity.Vehicle.Position?.Latitude;//5 digits after dot, not convert to String
+                            var lon = entity.Vehicle.Position?.Longitude;
+
+                            Assert.That(lat, Is.InRange(-90.0f, 90.0f), 
+                                "Latitude is out of bounds");
+                            Assert.That(lon, Is.InRange(-180.0f, 180.0f), 
+                                "Longitude is out of bounds");
+                            Console.WriteLine($"===>Vehicle ID: {entity.Vehicle.Vehicle.Id}, " +
+                                $"Latitude: {lat}, Longitude: {lon}");
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+
+
+    [Test]
+    public async Task ShouldGetTimeStampInRange()
+    {
+        Assert.That(_response.Ok, Is.True);
+
+        // Playwright reads raw binary responses via BodyAsync()
+        // BodyAsync() returns the buffer with response body.
+        byte[] bodyBytes = await _response.BodyAsync();
+        var memoryStream = new MemoryStream(bodyBytes);
+        FeedMessage feed = Serializer.Deserialize<FeedMessage>(memoryStream);
+
+        // Loop through vehicleId and check timestamp
+        foreach (var entity in feed.Entities)
+        {
+            if (entity.Vehicle != null)
+            {
+                if (entity.Vehicle.Trip != null)
+                {
+                    if (entity.Vehicle.Trip.RouteId == _internalRouteId)
+                    {
+                        if (entity.Vehicle.Vehicle.Id != null)
+                        {
+                            long timestampVehicle  = (long)entity.Vehicle.Timestamp;                    
+                            Assert.That(timestampVehicle, Is.GreaterThan(0), "Error: Timestamp is not greater than 0");
+                            string timestampVehicleString = timestampVehicle.ToString();
+                            Assert.That(timestampVehicleString.Length, Is.EqualTo(10), "Error: Timestamp is not 10 digits long");
+                            Assert.That(timestampVehicleString, Does.Match(@"^\d{1,10}$"), "Error: Timestamp is not a valid 10-digit number");
+
+                            // .NET can parse it without throwing ArgumentOutOfRangeException
+                            Assert.DoesNotThrow(() => DateTimeOffset.FromUnixTimeSeconds((long)entity.Vehicle.Timestamp));
+
+                            // within an acceptable window 1200 seconds - or interval of timetabel update
+                            long nowSystemTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                            Assert.That(timestampVehicle, Is.InRange(nowSystemTime - 1200, nowSystemTime + 1200));
+
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+
 
 
     [TearDown]
